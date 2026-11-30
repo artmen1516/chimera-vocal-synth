@@ -39,9 +39,11 @@ pub struct Segment {
     /// word boundary after this segment
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word_end: Option<bool>,
-    /// a voiceless stop or affricate's aspiration, as its front end decides it (Mandarin and Korean
-    /// contrast it); None: the planner's default, English's rule (aspirated syllable-initially
-    /// before a vowel, not after /s/)
+    /// Start of an internal component of a hyphenated English speech word.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub component_start: bool,
+    /// A voiceless stop or affricate's aspiration, as its front end decides it (Mandarin and Korean
+    /// contrast it). None leaves the decision to the planner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspirated: Option<bool>,
     /// how long an aspirated stop or affricate aspirates (voice onset time, s), as its front end
