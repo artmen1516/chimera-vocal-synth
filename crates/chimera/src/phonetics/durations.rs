@@ -63,6 +63,7 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "ø" => (190.0, 70.0),
         "ɯ" => (135.0, 40.0),
         // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech)
+        // Spanish `oi` (180/80 above) takes precedence; Finnish `oi` shares this 230/120 reading.
         "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
         // consonants
         "p" => (85.0, 50.0),

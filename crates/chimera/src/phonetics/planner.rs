@@ -97,6 +97,7 @@ pub fn expand(ipa: &str) -> Option<&'static [&'static str]> {
         // Finnish closing/front diphthongs with calibrated Finnish endpoints
         "ɑ̠i" => &["ɑ̠", "i"],
         "ɑ̠u̝" => &["ɑ̠", "u̝"],
+
         "ou̝" => &["o", "u̝"],
         "æ̞i" => &["æ̞", "i"],
         "œi" => &["œ", "i"],
