@@ -37,7 +37,7 @@ fn cdur(ipa: &str, body: BodyMix, k: f64) -> f64 {
 /// nasal codas); otherwise the phoneme's spoken length times `k`. Either is squeezed when a note is
 /// too short for it.
 fn consonants(segs: &[Segment], body: BodyMix, k: f64) -> Vec<Segment> {
-    segs.iter().map(|c| Segment { ipa: c.ipa.clone(), dur: Some(c.dur.unwrap_or_else(|| cdur(&c.ipa, body, k))), aspirated: c.aspirated, vot: c.vot, palatalized: c.palatalized, breathy: c.breathy, lateral_release: c.lateral_release, ..Default::default() }).collect()
+    segs.iter().map(|c| Segment { ipa: c.ipa.clone(), dur: Some(c.dur.unwrap_or_else(|| cdur(&c.ipa, body, k))), aspirated: c.aspirated, vot: c.vot, short_ramp: c.short_ramp, palatalized: c.palatalized, breathy: c.breathy, lateral_release: c.lateral_release, ..Default::default() }).collect()
 }
 
 /// A sung vowel (or one half of a diphthong) at the note's pitch, with the sound marks of the
@@ -321,8 +321,9 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                     segs.push(Segment { glide: Some(half), ..nucleus_part(b, half, hz, &n.syl.nucleus) });
                 }
                 (Some(b), None) => {
-                    segs.push(nucleus_part(held_vowel(nuc), rest * (1.0 - OFFGLIDE), hz, &n.syl.nucleus));
-                    segs.push(nucleus_part(b, rest * OFFGLIDE, hz, &n.syl.nucleus));
+                    let share = js_min(0.95, js_max(0.05, last_of_chain(notes, k).offglide_share.unwrap_or(OFFGLIDE)));
+                    segs.push(nucleus_part(held_vowel(nuc), rest * (1.0 - share), hz, &n.syl.nucleus));
+                    segs.push(nucleus_part(b, rest * share, hz, &n.syl.nucleus));
                 }
                 (None, _) => segs.push(nucleus_part(held_vowel(nuc), rest, hz, &n.syl.nucleus)),
             }
@@ -472,6 +473,7 @@ pub struct LiveConsonant {
     pub dur: Option<f64>,
     pub aspirated: Option<bool>,
     pub vot: Option<f64>,
+    pub short_ramp: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
     pub lateral_release: bool,
@@ -488,7 +490,7 @@ impl Cluster {
     fn from_segments(segs: &[Segment]) -> Cluster {
         let mut c = Cluster::default();
         for (slot, s) in c.cs.iter_mut().zip(segs) {
-            *slot = LiveConsonant { ipa: Label::new(&s.ipa), dur: s.dur, aspirated: s.aspirated, vot: s.vot, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release };
+            *slot = LiveConsonant { ipa: Label::new(&s.ipa), dur: s.dur, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release };
             c.n += 1;
         }
         c
@@ -556,7 +558,7 @@ type LiveSegments<'a> = SmallVec<[TimedSegment<'a>; super::planner::INLINE_SEGME
 fn push_consonants<'a>(out: &mut LiveSegments<'a>, c: &'a Cluster, body: BodyMix, k: f64) {
     for c in c.iter() {
         let ipa = c.ipa.as_str();
-        out.push(TimedSegment { ipa, dur: c.dur.unwrap_or_else(|| cdur(ipa, body, k)), aspirated: c.aspirated, vot: c.vot, palatalized: c.palatalized, breathy: c.breathy, lateral_release: c.lateral_release, ..Default::default() });
+        out.push(TimedSegment { ipa, dur: c.dur.unwrap_or_else(|| cdur(ipa, body, k)), aspirated: c.aspirated, vot: c.vot, short_ramp: c.short_ramp, palatalized: c.palatalized, breathy: c.breathy, lateral_release: c.lateral_release, ..Default::default() });
     }
 }
 

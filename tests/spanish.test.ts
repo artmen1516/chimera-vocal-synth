@@ -7,15 +7,15 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { initEngine } from "./harness.ts";
-import type { Dialect } from "../src/wasm/engine.ts";
+import type { DialectPreset } from "../src/wasm/engine.ts";
 
 await initEngine();
-const { EnglishG2P, DIALECT_PRESETS, lyricsToSyllables, planUtterance } = await import("../src/wasm/engine.ts");
+const { EnglishG2P, lyricsToSyllables, planUtterance } = await import("../src/wasm/engine.ts");
 
 const g2p = new EnglishG2P();
 let lang: "en" | "es" = "en";
-let dialect: Dialect = DIALECT_PRESETS.neutro;
-const setLang = (next: "en" | "es", preset: Dialect = DIALECT_PRESETS.neutro) => { lang = next; dialect = preset; };
+let dialect: DialectPreset = "neutro";
+const setLang = (next: "en" | "es", preset: DialectPreset = "neutro") => { lang = next; dialect = preset; };
 // the dictionary the page itself loads (English needs it; Spanish never does)
 g2p.setDictionaryText(gunzipSync(readFileSync(new URL("../public/data/cmudict.txt.gz", import.meta.url))).toString());
 
@@ -35,7 +35,7 @@ describe("spanish voice language", () => {
   });
 
   test("spanish says its rules (no dictionary): silent h, the r sounds, written stress", () => {
-    setLang("es", DIALECT_PRESETS.neutro);
+    setLang("es", "neutro");
     expect(ipa("Hola")).toBe("ola"); // the h is silent
     expect(ipa("perro")).toBe("pero"); // rr = the trill r
     expect(ipa("caro")).toBe("kaɾo"); // single r between vowels = the tap
@@ -48,19 +48,19 @@ describe("spanish voice language", () => {
   });
 
   test("the dialect presets swap ll/y and the coda s", () => {
-    setLang("es", DIALECT_PRESETS.neutro);
+    setLang("es", "neutro");
     expect(ipa("llave")).toBe("ʝaβe");
-    setLang("es", DIALECT_PRESETS.rioplatense);
+    setLang("es", "rioplatense");
     expect(ipa("llave")).toBe("ʃaβe");
     expect(ipa("mismo")).toBe("mihmo");
-    setLang("es", DIALECT_PRESETS.castellano);
+    setLang("es", "castellano");
     expect(ipa("caza")).toBe("kaθa");
-    setLang("es", DIALECT_PRESETS.neutro);
+    setLang("es", "neutro");
     expect(ipa("caza")).toBe("kasa");
   });
 
   test("sung syllables follow the voice language", () => {
-    setLang("es", DIALECT_PRESETS.neutro);
+    setLang("es", "neutro");
     expect(lyricsToSyllables("país", lang, dialect).map((s) => s.text)).toEqual(["pa", "ís"]); // the hiatus holds
     expect(lyricsToSyllables("La luna llena", lang, dialect).map((s) => s.text)).toEqual(["La", "lu", "na", "lle", "na"]);
     setLang("en");
@@ -68,8 +68,38 @@ describe("spanish voice language", () => {
     expect(lyricsToSyllables("little", lang, dialect).map((s) => s.text)).toEqual(["lit", "tle"]);
   });
 
+  test("accented words are Spanish in Sing; unambiguous pinyin stays pinyin", () => {
+    setLang("es", "neutro");
+    const nuclei = (text: string) => lyricsToSyllables(text, lang, dialect).map((s) => s.nucleus.ipa);
+    // these spellings are valid pinyin too; with ES selected Spanish must win
+    expect(nuclei("tú")).toEqual(["u"]);
+    expect(nuclei("sí")).toEqual(["i"]);
+    expect(nuclei("té")).toEqual(["e"]);
+    expect(nuclei("dé")).toEqual(["e"]);
+    expect(nuclei("sé")).toEqual(["e"]);
+    expect(nuclei("mí")).toEqual(["i"]);
+    // a pinyin-only tone mark or digit still routes the word to Pinyin
+    expect(lyricsToSyllables("nǐhǎo", lang, dialect).map((s) => s.text)).toEqual(["nǐ", "hǎo"]);
+    expect(lyricsToSyllables("ni3", lang, dialect).length).toBe(1);
+    setLang("en");
+  });
+
+  test("lateral release crosses the wasm JSON into Speak and Sing plans", () => {
+    setLang("es", "neutro");
+    const spoken = g2p.toPhrases("alto", lang, dialect)[0].segments;
+    expect(spoken.find((s) => s.ipa === "t")?.lateralRelease).toBe(true);
+    expect(
+      planUtterance(spoken, { body: { female: 0, child: 0 }, t0: 0 }).gestures.some((g) => g.label === "lateral release"),
+    ).toBe(true);
+    const sung = lyricsToSyllables("alto", lang, dialect)
+      .flatMap((s) => [...s.onset, ...s.coda])
+      .find((s) => s.ipa === "t");
+    expect(sung?.lateralRelease).toBe(true);
+    setLang("en");
+  });
+
   test("sung syllables keep the word's allophones", () => {
-    setLang("es", DIALECT_PRESETS.neutro);
+    setLang("es", "neutro");
     // the singing front end applies the allophones before it splits syllables
     const syls = lyricsToSyllables("banco", lang, dialect);
     const onsets = syls.map((s) => s.onset.map((c) => c.ipa).join(""));
@@ -79,7 +109,7 @@ describe("spanish voice language", () => {
   });
 
   test("the planner aspirates English stops, never Spanish ones", () => {
-    setLang("es", DIALECT_PRESETS.neutro);
+    setLang("es", "neutro");
     // a syllable-initial /p/ before a vowel: the English plan opens the folds wide (0.36). The
     // Spanish one is the front end's call: its G2P marks the stop `aspirated: false`, and the
     // planner barely parts the folds (0.22)

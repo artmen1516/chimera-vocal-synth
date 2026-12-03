@@ -21,17 +21,18 @@ usage: chimera <command> [args] [--float]
   render text    <out> [\"English text.\"] [male|female|child]
   render turkish <out> [\"Türkçe metin.\"] [male|female|child]
   render spanish <out> [\"Texto español.\"] [male|female|child] [--dialect neutro|rioplatense|castellano]
+  render finnish <out> [\"Suomenkielinen teksti.\"] [male|female|child]
   render song    [outdir] [male|female|child]
   render notes   <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]
-                 (melody file; midi <= 0 is a rest; \"lang\": \"tr\" or \"es\" reads Latin script accordingly;
+                 (melody file; midi <= 0 is a rest; \"lang\": \"tr\", \"es\" or \"fi\" reads Latin script accordingly;
                  \"dialect\": \"neutro\", \"rioplatense\", or \"castellano\" selects Spanish;
                  --artic also writes the articulators at 100 Hz)
   render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
   render creature [creatureId] [outdir]
   render vowels  [male|female|child] [out]
-  syllables      \"lyrics\" [en|tr|es] [--dialect neutro|rioplatense|castellano]
+  syllables      \"lyrics\" [en|tr|es|fi] [--dialect neutro|rioplatense|castellano]
                  (what the language front ends read: one JSON syllable per sung
-                 note; es reads Latin script as Spanish)
+                 note; es/tr/fi read Latin script as Spanish, Turkish or Finnish)
   diagnose       [outdir]
   compare csd    [csd-dir] [outdir] [--songs a|b|all|en001a,…] [--body female] [--jobs n]
                  [--against earlier/score.json]  (score.json: distance to the singer, and the verdict)
@@ -112,6 +113,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 "text" => render::text(&ctx, rest),
                 "turkish" => render::turkish(&ctx, rest),
                 "spanish" => render::spanish(&ctx, rest),
+                "finnish" => render::finnish(&ctx, rest),
                 "song" => render::song(&ctx, rest),
                 "notes" => render::notes(&ctx, rest),
                 "beatbox" => render::beatbox(&ctx, rest),
@@ -128,7 +130,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 None | Some("en") => Lang::En,
                 Some("tr") => Lang::Tr,
                 Some("es") => Lang::Es,
-                Some(l) => return Err(format!("no front end for {l}: en, tr or es")),
+                Some("fi") => Lang::Fi,
+                Some(l) => return Err(format!("no front end for {l}: en, tr, es or fi")),
             };
             let dialect = match args.iter().position(|x| x == "--dialect") {
                 None => None,

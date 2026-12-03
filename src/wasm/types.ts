@@ -165,12 +165,16 @@ export interface Segment {
   aspirated?: boolean;
   /** how long an aspirated stop aspirates (s); unset: 50 ms */
   vot?: number;
+  /** tighten the glottal closing ramp on an aspirated stop with a short `vot` (Finnish unaspirated /p t̪ k/) */
+  shortRamp?: boolean;
   /** a vowel said with the velum lowered (IPA combining tilde) */
   nasalized?: boolean;
   /** a consonant with a secondary palatal gesture, the tongue body raised and fronted (IPA ʲ) */
   palatalized?: boolean;
   /** breathy voice: a voiced stop or affricate's release (IPA ʱ), or a vowel (combining diaeresis below) */
   breathy?: boolean;
+  /** Spanish /l/ releases laterally into a following stop; false for other front ends */
+  lateralRelease?: boolean;
   /** a vowel that is a glide off the vowel before it, reached over this long (s): one movement, not a second held vowel */
   glide?: number;
   /** a long sound: this many times the duration rules' length (Turkish's vowel before ğ) */
@@ -201,9 +205,10 @@ export interface Plan {
   end: number;
 }
 
-/** The language Latin-script words are read in: their script can't tell these languages apart, so
- *  the player chooses (Rust's `syllables::Lang`). Other scripts go to their own front ends. */
-export type Lang = "en" | "tr" | "es";
+/** The language Latin-script words are read in: their script can't tell English, Turkish, Spanish
+ *  and Finnish apart, so the player chooses (Rust's `syllables::Lang`). Hangul and Cyrillic go to
+ *  their own front ends. */
+export type Lang = "en" | "tr" | "es" | "fi";
 
 export interface Phrase {
   segments: Segment[];
@@ -231,6 +236,8 @@ export interface Syllable {
   voiceLag?: number;
   /** in a song the consonants before this syllable's vowel take at most this share of the time since the vowel before, shortening in proportion. Unset: they keep their lengths */
   onsetShare?: number;
+  /** share of a sung falling/opening diphthong's held vowel spent on the off-glide (unset: 0.2) */
+  offglideShare?: number;
 }
 
 /** A bend of the pitch inside a sung note: `st` semitones, at its vowel's start or end, over `len` of the vowel (at most `max` s). */

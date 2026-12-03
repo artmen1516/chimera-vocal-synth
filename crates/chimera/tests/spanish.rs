@@ -79,6 +79,8 @@ fn soft_and_hard_c_and_g() {
     // x retains its historical [x] in México and its derivatives
     assert_eq!(say(&g, "México"), "mˈexiko");
     assert_eq!(say(&g, "mexicano"), "mexikˈano");
+    // word-initial x is [s], not [ks]
+    assert_eq!(say(&g, "xilófono"), "silˈofono");
 
     let word = |w: &str| g.word(w, false);
     let phone = |w: &str, ipa: &str| word(w).into_iter().find(|s| s.ipa == ipa).unwrap();
@@ -176,6 +178,9 @@ fn written_accent_stress_rules() {
     assert_eq!(say(&g, "papel"), "papˈel");
     assert_eq!(say(&g, "raíz"), "raˈis");
     assert_eq!(say(&g, "reloj"), "relˈox");
+    // a final s after a consonant does not open the word: robots and mamuts are aguda
+    assert_eq!(say(&g, "robots"), "roβˈots");
+    assert_eq!(say(&g, "mamuts"), "mamˈuts");
     // monosyllabic content words are stressed, function words are not
     assert_eq!(say(&g, "sol"), "sˈol");
     assert_eq!(say(&g, "el"), "el");
@@ -292,6 +297,29 @@ fn spanish_lyrics_to_syllables() {
     // a phrase break still ends the word before it
     let syls = lyrics_es("corazón, corazón", &g);
     assert!(syls[2].phrase_end);
+    // the scanner's tap ɾ and the voiced-stop allophones are legal onsets, so these stay together
+    let onset = |w: &str| lyrics_es(w, &g)[1].onset.iter().map(|c| c.ipa.as_str()).collect::<String>();
+    assert_eq!(lyrics_es("abrazo", &g).len(), 3);
+    assert_eq!(onset("abrazo"), "βɾ");
+    assert_eq!(lyrics_es("agua", &g).len(), 2);
+    assert_eq!(onset("agua"), "ɣw");
+    assert_eq!(onset("padre"), "ðɾ");
+}
+
+#[test]
+fn decomposed_accents_are_read_as_composed() {
+    let g = g2p();
+    // NFD input: the mark comes after its letter. Speak and Sing must see the composed letter.
+    assert_eq!(say(&g, "PAI\u{0301}S"), say(&g, "PAÍS"));
+    assert_eq!(say(&g, "MAN\u{0303}ANA"), say(&g, "MAÑANA"));
+    assert_eq!(say(&g, "PINGU\u{0308}INO"), say(&g, "PINGÜINO"));
+    // the three reported failures: país loses its second note and /s/, mañana its /ɲ/,
+    // pingüino gains a note
+    let pais = lyrics_es("PAI\u{0301}S", &g);
+    assert_eq!(pais.len(), 2);
+    assert_eq!(pais[1].coda.iter().map(|c| c.ipa.as_str()).collect::<Vec<_>>(), vec!["s"]);
+    assert!(lyrics_es("MAN\u{0303}ANA", &g).iter().any(|s| s.onset.iter().any(|c| c.ipa == "ɲ")));
+    assert_eq!(lyrics_es("PINGU\u{0308}INO", &g).len(), 3);
 }
 
 #[test]
@@ -319,6 +347,42 @@ fn spanish_stops_are_not_aspirated() {
 }
 
 #[test]
+fn spanish_oi_is_180_80_not_a_global_change() {
+    use chimera::phonetics::durations::{SegInfo, klatt_durations};
+
+    // Spanish `oi` (o+i diphthong) is shorter than English's `ɔɪ`/Finnish `oi`; it is not globalized.
+    let segs = g2p().word("oigo", false);
+    assert!(segs.iter().any(|s| s.ipa == "oi"), "{segs:?}");
+    let durs = klatt_durations(&segs, |_| SegInfo::default());
+    let d = durs[segs.iter().position(|s| s.ipa == "oi").unwrap()];
+    // inherent 180 ms; not Finnish's 230 ms; `oi` first in `durations::table`, not shadowed/global
+    assert!(d < 0.23 && d > 0.10, "oi dur {d}");
+}
+
+#[test]
+fn explicit_ipa_unaspirated_keeps_mains_vowel_compensation() {
+    use chimera::phonetics::ipa::tokenize_ipa;
+    use chimera::phonetics::planner::{PlanOptions, plan_utterance};
+
+    let vowel_dur = |text: &str| {
+        let segs = tokenize_ipa(text);
+        let plan = plan_utterance(&segs, &PlanOptions { body: "male".into(), t0: 0.05, ..Default::default() });
+        let a = plan.segments.iter().find(|s| s.ipa == "a").expect("a");
+        a.t1 - a.t0
+    };
+    // explicit IPA ˭: `aspirated == Some(false)` + `vot == Some(0.0)` → +20 ms, like main;
+    let unaspirated = tokenize_ipa("p˭ˈa");
+    assert_eq!(unaspirated[0].aspirated, Some(false));
+    assert_eq!(unaspirated[0].vot, Some(0.0));
+    assert!((vowel_dur("p˭ˈa") - vowel_dur("pˈa")).abs() < 1e-9); // keeps main's +20
+    // Spanish-unaspirated (`aspirated == Some(false)`, no `vot`) does NOT repay — covered by
+    // `spanish_stops_are_not_aspirated`; here just assert the distinguishing marker is absent.
+    let spanish = g2p().word("paso", false);
+    assert_eq!(spanish[0].aspirated, Some(false));
+    assert!(spanish[0].vot.is_none());
+}
+
+#[test]
 fn lateral_release_before_stops_is_spanish_only() {
     use chimera::phonetics::planner::{PlanOptions, plan_utterance};
 
@@ -333,6 +397,21 @@ fn lateral_release_before_stops_is_spanish_only() {
 
     let english = vec![Segment::new("l"), Segment::new("t"), Segment::new("o")];
     assert!(!has_release(&english));
+}
+
+#[test]
+fn lateral_release_round_trips_through_json() {
+    // the wasm boundary is JSON: without the field the native gesture never reached the browser
+    let seg = Segment { ipa: "t".into(), lateral_release: true, ..Default::default() };
+    let json = serde_json::to_string(&seg).unwrap();
+    assert!(json.contains("\"lateralRelease\":true"), "{json}");
+    let back: Segment = serde_json::from_str(&json).unwrap();
+    assert!(back.lateral_release);
+    // absent (or false) is the default, so English segments stay byte-identical
+    let plain: Segment = serde_json::from_str("{\"ipa\":\"t\"}").unwrap();
+    assert!(!plain.lateral_release);
+    let off = serde_json::to_string(&Segment::new("t")).unwrap();
+    assert!(!off.contains("lateralRelease"), "{off}");
 }
 
 #[test]

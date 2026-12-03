@@ -89,6 +89,25 @@ pub fn expand(ipa: &str) -> Option<&'static [&'static str]> {
         "eu" => &["e", "u"],
         "ou" => &["o", "u"],
         "ui" => &["u", "i"],
+        // Finnish opening diphthongs (non-rising: both halves sing inside the note, targeting
+        // mid-open [ɛ ɔ œ] so the jaw visibly opens from [i u̝ y]; `ʊɔ` avoids Mandarin's rising `uɔ`)
+        "ie" => &["i", "ɛ"],
+        "ʊɔ" => &["u̝", "ɔ"],
+        "yœ" => &["y", "œ"],
+        // Finnish closing/front diphthongs with calibrated Finnish endpoints
+        "ɑ̠i" => &["ɑ̠", "i"],
+        "ɑ̠u̝" => &["ɑ̠", "u̝"],
+        "ou̝" => &["o", "u̝"],
+        "æ̞i" => &["æ̞", "i"],
+        "œi" => &["œ", "i"],
+        "u̝i" => &["u̝", "i"],
+        "yi" => &["y", "i"],
+        "æ̞y" => &["æ̞", "y"],
+        "œy" => &["œ", "y"],
+        "eu̝" => &["e", "u̝"],
+        "iu̝" => &["i", "u̝"],
+        "ey" => &["e", "y"],
+        "iy" => &["i", "y"],
         "ɚ" => &["ɝ"],
         // rising diphthongs: a short close glide into the main vowel (Mandarin's medials: 话 ua,
         // 天 iɛ, 学 yɛ), written as one nucleus so the glide sings on the beat, inside the note
@@ -285,6 +304,7 @@ pub struct TimedSegment<'a> {
     pub f0: Option<f64>,
     pub aspirated: Option<bool>,
     pub vot: Option<f64>,
+    pub short_ramp: Option<bool>,
     pub nasalized: Option<bool>,
     pub palatalized: Option<bool>,
     pub breathy: Option<bool>,
@@ -311,6 +331,7 @@ struct Seg<'a> {
     glide_from: bool,
     aspirated: Option<bool>,
     vot: Option<f64>,
+    short_ramp: Option<bool>,
     nasalized: Option<bool>,
     palatalized: Option<bool>,
     breathy: Option<bool>,
@@ -394,7 +415,7 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
             return SegInfo { vowel: true, ..Default::default() };
         }
         let d = phoneme(&s.ipa, body);
-        SegInfo { vowel: false, manner: d.map(|d| d.manner), voiced: Some(d.is_some_and(|d| d.voicing == Voicing::Voiced)), dur: d.map(|d| d.dur), aspirated: s.aspirated }
+        SegInfo { vowel: false, manner: d.map(|d| d.manner), voiced: Some(d.is_some_and(|d| d.voicing == Voicing::Voiced)), dur: d.map(|d| d.dur), aspirated: s.aspirated, vot: s.vot }
     }, english_speech);
     let timed = input.iter().zip(&durs).enumerate().map(|(i, (s, d))| {
         // Resolve English's contextual default before expanding diphthongs. Timed singing
@@ -413,6 +434,7 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
             f0: s.f0,
             aspirated,
             vot: s.vot,
+            short_ramp: s.short_ramp,
             nasalized: s.nasalized,
             palatalized: s.palatalized,
             breathy: s.breathy,
@@ -447,10 +469,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             };
             for (i, p) in parts.iter().enumerate() {
                 let dur = base * shares.get(i).copied().unwrap_or(1.0);
-                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, lateral_release: false, glide: None });
+                segs.push(Seg { ipa: p, dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: i > 0, aspirated: None, vot: None, short_ramp: None, nasalized: s.nasalized, palatalized: None, breathy: s.breathy, lateral_release: false, glide: None });
             }
         } else {
-            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release, glide: s.glide });
+            segs.push(Seg { ipa: s.ipa, dur: s.dur, stress: s.stress, f0: s.f0, def: None, vowel: None, glide_from: false, aspirated: s.aspirated, vot: s.vot, short_ramp: s.short_ramp, nasalized: s.nasalized, palatalized: s.palatalized, breathy: s.breathy, lateral_release: s.lateral_release, glide: s.glide });
         }
     }
     for s in segs.iter_mut() {
@@ -618,12 +640,23 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 // the folds stay apart past the release by 40% of the default 50 ms (the ramps
                 // make up the rest of the aspiration); a front end's longer or shorter `vot` moves
                 // that by the whole difference, so the voice onset time it asks for is what it gets
+                let ramp_vot = 0.6 * DEFAULT_VOT; // 30 ms accounted for by the 45 ms default ramp-out
                 let past = match (aspirated, s.vot) {
                     (true, None) => DEFAULT_VOT / rate * 0.4, // as before, to the bit
                     (true, Some(v)) => js_max(0.0, 0.4 * DEFAULT_VOT + v - DEFAULT_VOT) / rate,
                     (false, _) => 0.012 * 0.4,
                 };
-                let g = Gesture::new(t0 + 0.25 * dur, t1 + past, 0.035, if aspirated { 0.045 } else { 0.02 }, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
+                // Only when a front end explicitly opts in (`short_ramp: Some(true)`), a short VOT
+                // (< 30 ms) also tightens the glottal closing ramp so the folds open early during
+                // closure (0.36, no [d] bleed) and snap shut on release without an English [tʰ]
+                // breathy tail. Other front ends (including Mandarin's compressed fast-song VOT)
+                // keep the standard 45 ms ramp.
+                let (open_frac, ramp_out) = match (aspirated, s.short_ramp == Some(true), s.vot) {
+                    (true, true, Some(v)) if v < ramp_vot => (0.10, js_max(0.010, 0.045 * (v / ramp_vot))),
+                    (true, _, _) => (0.25, 0.045),
+                    (false, _, _) => (0.25, 0.02),
+                };
+                let g = Gesture::new(t0 + open_frac * dur, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
                 voiced_again = g.end();
                 gestures.push(g);
             } else {

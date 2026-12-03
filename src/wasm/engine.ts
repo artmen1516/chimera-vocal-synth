@@ -13,18 +13,11 @@ import type {
 
 export type * from "./types.ts";
 
-/** Spanish front-end switches, mirrored from the Rust engine's Dialect. */
-export interface Dialect {
-  seseo: boolean;
-  ll: "jeismo" | "sheismo" | "zheismo" | "lleista";
-  aspiratedS: boolean;
-}
-export const DIALECT_PRESETS = {
-  neutro: { seseo: true, ll: "jeismo", aspiratedS: false },
-  rioplatense: { seseo: true, ll: "sheismo", aspiratedS: true },
-  castellano: { seseo: false, ll: "jeismo", aspiratedS: false },
-} satisfies Record<string, Dialect>;
-export type DialectPreset = keyof typeof DIALECT_PRESETS;
+/**
+ * A named Spanish dialect preset. The three presets (neutro, rioplatense, castellano) and their
+ * switches live in the Rust engine; only the name travels through wasm.
+ */
+export type DialectPreset = "neutro" | "rioplatense" | "castellano";
 
 interface Catalog {
   neutral: HumanArtic;
@@ -113,13 +106,13 @@ export class EnglishG2P {
     this.isLoaded = true;
   }
 
-  /** Text → phrases of segments. */
-  toPhrases(text: string, lang: Lang = "en", dialect?: Dialect): Phrase[] {
+  /** Text → phrases of segments. `dialect` is a Spanish preset name (neutro, rioplatense, castellano). */
+  toPhrases(text: string, lang: Lang = "en", dialect?: DialectPreset): Phrase[] {
     return call("g2pPhrases", { text, lang, dialect });
   }
 
   /** One word → segments with lexical stress. `reduce`: weak forms of function words (speech). */
-  word(w: string, reduce = true, lang: Lang = "en", dialect?: Dialect): Segment[] {
+  word(w: string, reduce = true, lang: Lang = "en", dialect?: DialectPreset): Segment[] {
     return call("g2pWord", { word: w, reduce, lang, dialect });
   }
 }
@@ -170,7 +163,7 @@ export class MandarinLexicon {
  * (`lang`: English through the page's dictionary, see EnglishG2P, Turkish or Spanish), Korean, Russian,
  * and Mandarin once its lexicon is loaded.
  */
-export function lyricsToSyllables(text: string, lang: Lang = "en", dialect?: Dialect): Syllable[] {
+export function lyricsToSyllables(text: string, lang: Lang = "en", dialect?: DialectPreset): Syllable[] {
   return call("lyricsToSyllables", { text, lang, dialect });
 }
 
@@ -180,6 +173,14 @@ export function lyricsToSyllables(text: string, lang: Lang = "en", dialect?: Dia
  */
 export function turkishPhrases(text: string): Phrase[] {
   return call("trPhrases", { text });
+}
+
+/**
+ * Finnish text → phrases of segments. Its spelling rules are the G2P, so there is no dictionary to
+ * load (crates/chimera/src/phonetics/finnish.rs).
+ */
+export function finnishPhrases(text: string): Phrase[] {
+  return call("fiPhrases", { text });
 }
 
 // ------------------------------------------------------------------ planning

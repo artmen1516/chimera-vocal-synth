@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub mod beatbox;
 pub mod durations;
 pub mod english;
+pub mod finnish;
 pub mod inventory;
 pub mod ipa;
 pub mod japanese;
@@ -50,6 +51,11 @@ pub struct Segment {
     /// decides it (Korean's lax stops aspirate briefly, its aspirated ones long); None: 50 ms
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vot: Option<f64>,
+    /// tighten the glottal closing ramp on an aspirated stop with a short `vot` so the folds open
+    /// early during closure and snap shut on release (Finnish unaspirated /p t̪ k/); None or false:
+    /// standard 45 ms aspiration ramp regardless of `vot`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_ramp: Option<bool>,
     /// a vowel said with the velum lowered (IPA combining tilde); None or false: oral
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nasalized: Option<bool>,
@@ -62,7 +68,7 @@ pub struct Segment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub breathy: Option<bool>,
     /// Spanish /l/ may release laterally into a following stop; false for other front ends.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lateral_release: bool,
     /// a vowel that is a glide off the vowel before it: reached over this long (s) while that vowel
     /// lets go over the glide's own length, so the two are one movement, not two held targets;
@@ -174,6 +180,11 @@ pub struct Syllable {
     /// down to its floor
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onset_share: Option<f64>,
+    /// share of a sung falling diphthong's vowel given to its second half (0..1); None: `OFFGLIDE`
+    /// (0.2, English's default). Finnish opening diphthongs (`ie`, `uo`, `yö`) spend more time on
+    /// their second, more open target (~0.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offglide_share: Option<f64>,
 }
 
 /// Which end of its sung vowel a pitch bend sits at.

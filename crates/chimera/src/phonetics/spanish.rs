@@ -15,6 +15,45 @@ use super::english::{is_phrase_punct, split_keeping};
 use super::syllables::WordSource;
 use super::{Intonation, Phrase, Segment};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+
+/// Compose the Spanish combining marks (acute, tilde, diaeresis) onto the letter before them, in
+/// either case. The shared `ipa::nfc` table only holds compositions the IPA tokenizer emits
+/// (lowercase), so uppercase NFD input such as PAÍS, MAÑANA or PINGÜINO needs this fold.
+pub(crate) fn normalize_spanish(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\u{0301}', '\u{0303}', '\u{0308}']) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let combined = match (c, chars.peek().copied()) {
+            ('a', Some('\u{0301}')) => Some('á'),
+            ('e', Some('\u{0301}')) => Some('é'),
+            ('i', Some('\u{0301}')) => Some('í'),
+            ('o', Some('\u{0301}')) => Some('ó'),
+            ('u', Some('\u{0301}')) => Some('ú'),
+            ('A', Some('\u{0301}')) => Some('Á'),
+            ('E', Some('\u{0301}')) => Some('É'),
+            ('I', Some('\u{0301}')) => Some('Í'),
+            ('O', Some('\u{0301}')) => Some('Ó'),
+            ('U', Some('\u{0301}')) => Some('Ú'),
+            ('n', Some('\u{0303}')) => Some('ñ'),
+            ('N', Some('\u{0303}')) => Some('Ñ'),
+            ('u', Some('\u{0308}')) => Some('ü'),
+            ('U', Some('\u{0308}')) => Some('Ü'),
+            _ => None,
+        };
+        match combined {
+            Some(composed) => {
+                out.push(composed);
+                chars.next();
+            }
+            None => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
 
 /// Dialect switches (UI presets map onto these three).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,6 +106,20 @@ pub const RIOPLATENSE: Dialect = Dialect { seseo: true, ll: Ll::Sheismo, aspirat
 /// Castellano: distinción de /θ/.
 pub const CASTELLANO: Dialect = Dialect { seseo: false, ll: Ll::Jeismo, aspirated_s: false };
 
+/// The named presets, in UI order; the name is what travels through wasm and the CLI.
+pub const DIALECT_PRESETS: [(&str, Dialect); 3] =
+    [("neutro", NEUTRO), ("rioplatense", RIOPLATENSE), ("castellano", CASTELLANO)];
+
+/// Map a preset name to its switches; `None` for an unknown name.
+pub fn dialect_preset(name: &str) -> Option<Dialect> {
+    DIALECT_PRESETS.iter().find(|(n, _)| *n == name).map(|(_, d)| *d)
+}
+
+/// The preset names only.
+pub fn dialect_preset_names() -> impl Iterator<Item = &'static str> {
+    DIALECT_PRESETS.iter().map(|(n, _)| *n)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SpanishG2P {
     dialect: Dialect,
@@ -88,7 +141,9 @@ impl SpanishG2P {
     /// Text → phrases of segments (phrase punctuation and pauses as in English).
     pub fn to_phrases(&self, text: &str) -> Vec<Phrase> {
         let mut phrases: Vec<Phrase> = Vec::new();
-        let normalized = text.replace('’', "'");
+        // some keyboards and pastes give decomposed accents (a + combining acute); compose them
+        // before splitting words, or the mark breaks the word and its syllable
+        let normalized = normalize_spanish(text).replace('’', "'");
         let parts = split_keeping(&normalized, is_phrase_punct);
         let mut words: Vec<String> = Vec::new();
         let mut flush = |delim: &str, words: &mut Vec<String>| {
@@ -137,7 +192,9 @@ impl SpanishG2P {
     /// One word → segments with lexical stress. `reduce` is the trait's parameter: Spanish has
     /// no vowel reduction — function words simply take no stress (and keep full vowels).
     pub fn word(&self, w: &str, _reduce: bool) -> Vec<Segment> {
-        let lower = w.to_lowercase();
+        // the same NFD → NFC step for direct callers (the router normalises the whole line)
+        let nfc = normalize_spanish(w);
+        let lower = nfc.to_lowercase();
         let clean = lower.trim_matches('\'');
         if clean.is_empty() {
             return Vec::new();
@@ -347,10 +404,13 @@ fn scan(word: &str, d: &Dialect) -> Vec<Piece> {
             'h' => {} // silent
             'j' => out.push(Piece::C("x")),
             'x' => {
-                // In México and its derivatives, written x keeps the historical [x]; elsewhere
-                // it is [ks] (e-xa-men; the cluster is an onset, see `syllables::ONSETS_ES`).
+                // In México and its derivatives, written x keeps the historical [x]. Word-initial
+                // x is [s] (xilófono); elsewhere it is [ks] (e-xa-men; the cluster is an onset,
+                // see `syllables::ONSETS_ES`).
                 if word.starts_with("mexic") || word.starts_with("méxic") {
                     out.push(Piece::C("x"));
+                } else if i == 0 {
+                    out.push(Piece::C("s"));
                 } else {
                     out.push(Piece::C("k"));
                     out.push(Piece::C("s"));
@@ -480,7 +540,13 @@ fn pick_stress(clean: &str, pieces: &[Piece]) -> Vec<u8> {
         return out;
     }
     let last = clean.chars().last().unwrap_or('a');
-    let open = matches!(last, 'a' | 'e' | 'i' | 'o' | 'u' | 'ü' | 'n' | 's');
+    // the vowel-n-s rule: a final s counts only after a vowel or n, so "robots" and "mamuts"
+    // stay aguda instead of taking the plural's s as an open ending
+    let open = match last {
+        'a' | 'e' | 'i' | 'o' | 'u' | 'ü' | 'n' => true,
+        's' => clean.chars().rev().nth(1).is_some_and(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'ü' | 'n')),
+        _ => false,
+    };
     let which = if open { n - 2 } else { n - 1 };
     out[which] = 1;
     out
@@ -493,9 +559,9 @@ fn is_es_vowel(ipa: &str) -> bool {
     matches!(ipa, "a" | "e" | "i" | "o" | "u" | "ai" | "au" | "ei" | "oi" | "eu" | "ou" | "ui")
 }
 
-/// consonants whose voicing assimilates a preceding /s/
+/// consonants whose voicing assimilates a preceding /s/ (only voiced ones; /ʃ/ is voiceless)
 fn voiced_consonant(ipa: &str) -> bool {
-    matches!(ipa, "b" | "d" | "g" | "β" | "ð" | "ɣ" | "m" | "n" | "ɲ" | "l" | "r" | "ɾ" | "j" | "w" | "ʝ" | "ʃ" | "ʒ")
+    matches!(ipa, "b" | "d" | "g" | "β" | "ð" | "ɣ" | "m" | "n" | "ɲ" | "l" | "r" | "ɾ" | "j" | "w" | "ʝ" | "ʒ")
 }
 
 /// continuants after which a stop becomes a fricative ([ˈaɣwa], [ˈbeɾðe], [ˈalβa]) — /d/'s

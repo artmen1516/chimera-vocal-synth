@@ -24,7 +24,8 @@ use chimera::phonetics::sing::{
 use chimera::phonetics::songs::{DEMO_SONGS, DemoSong};
 use chimera::phonetics::mandarin::{MandarinLexicon, is_han};
 use chimera::phonetics::syllables::{Lang, lyrics_in, lyrics_to_syllables};
-use chimera::phonetics::spanish::{CASTELLANO, Dialect, NEUTRO, RIOPLATENSE, SpanishG2P};
+use chimera::phonetics::spanish::{Dialect, NEUTRO, SpanishG2P};
+use chimera::phonetics::finnish;
 use chimera::phonetics::turkish;
 use chimera::phonetics::{Intonation, Phrase, Plan, Syllable};
 use chimera::voice::human_voice::{HumanVoice, SCOPE_POINTS, SourcePatch, VoiceTelemetry};
@@ -275,6 +276,20 @@ pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         fixed(s.out.len() as f64 / FS, 2),
         fixed(ms, 0)
     );
+    Ok(())
+}
+
+/// Finnish text through its spelling rules and the phrase planner.
+/// `render finnish <out> ["Suomenkielinen teksti."] [body]`
+pub fn finnish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+    let name = arg(a, 0, "out/finnish");
+    let text = arg(a, 1, "Revontulet leiskuvat talven yllä.");
+    let body_name = arg(a, 2, "female");
+    let s = say_phrases(&finnish::to_phrases(text), body_name, false)?;
+    println!("{}", s.shown);
+    let file = wav_name(name);
+    ctx.write_wav(&file, &s.out)?;
+    println!("wrote {file}  {} s", fixed(s.out.len() as f64 / FS, 2));
     Ok(())
 }
 
@@ -975,29 +990,38 @@ pub fn vowels(ctx: &Ctx, a: &[String]) -> Result<(), String> {
 
 /// Map a CLI dialect name to the Spanish engine preset.
 pub fn spanish_dialect(name: &str) -> Result<Dialect, String> {
-    match name {
-        "neutro" => Ok(NEUTRO),
-        "rioplatense" => Ok(RIOPLATENSE),
-        "castellano" => Ok(CASTELLANO),
-        _ => Err(format!("unknown Spanish dialect {name:?}; have neutro, rioplatense, castellano")),
+    chimera::phonetics::spanish::dialect_preset(name)
+        .ok_or_else(|| format!("unknown Spanish dialect {name:?}; have neutro, rioplatense, castellano"))
+}
+
+/// Split `render spanish` args into the positionals and the optional `--dialect name`. The flag may
+/// come before or after the text and body; stripping it keeps it from being read as either.
+fn spanish_args(a: &[String]) -> Result<(String, String, String, Dialect), String> {
+    let mut rest = Vec::new();
+    let mut dialect = NEUTRO;
+    let mut it = a.iter();
+    while let Some(x) = it.next() {
+        if x == "--dialect" {
+            dialect = spanish_dialect(it.next().ok_or("--dialect needs neutro, rioplatense, or castellano")?)?;
+        } else {
+            rest.push(x.clone());
+        }
     }
+    let name = arg(&rest, 0, "out/spanish").to_string();
+    let text = arg(&rest, 1, "Hola, ¿cómo estás?").to_string();
+    let body_name = arg(&rest, 2, "male").to_string();
+    Ok((name, text, body_name, dialect))
 }
 
 /// Spanish text through its spelling rules and the selected dialect.
 /// `render spanish <out> ["Texto español."] [body] [--dialect ...]`
 pub fn spanish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
-    let name = arg(a, 0, "out/spanish");
-    let text = arg(a, 1, "Hola, ¿cómo estás?");
-    let body_name = arg(a, 2, "male");
-    let dialect = match a.iter().position(|x| x == "--dialect") {
-        None => NEUTRO,
-        Some(i) => spanish_dialect(a.get(i + 1).ok_or("--dialect needs neutro, rioplatense, or castellano")?)?,
-    };
+    let (name, text, body_name, dialect) = spanish_args(a)?;
     let mut g = SpanishG2P::new();
     g.set_dialect(dialect);
-    let s = say_phrases(&g.to_phrases(text), body_name, false)?;
+    let s = say_phrases(&g.to_phrases(&text), &body_name, false)?;
     println!("{}", s.shown);
-    let file = wav_name(name);
+    let file = wav_name(&name);
     ctx.write_wav(&file, &s.out)?;
     println!("wrote {file}  {} s", fixed(s.out.len() as f64 / FS, 2));
     Ok(())
@@ -1005,8 +1029,12 @@ pub fn spanish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod spanish_cli_tests {
-    use super::spanish_dialect;
+    use super::{spanish_args, spanish_dialect};
     use chimera::phonetics::spanish::{CASTELLANO, NEUTRO, RIOPLATENSE};
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
 
     #[test]
     fn spanish_cli_dialects_match_engine_presets() {
@@ -1014,6 +1042,25 @@ mod spanish_cli_tests {
         assert_eq!(spanish_dialect("rioplatense").unwrap(), RIOPLATENSE);
         assert_eq!(spanish_dialect("castellano").unwrap(), CASTELLANO);
         assert!(spanish_dialect("other").is_err());
+    }
+
+    #[test]
+    fn the_dialect_flag_after_the_positionals_does_not_become_the_body() {
+        // review: `render spanish out "alto" --dialect castellano` read the flag as the body
+        let (name, text, body, dialect) =
+            spanish_args(&args(&["out", "alto", "--dialect", "castellano"])).unwrap();
+        assert_eq!((name.as_str(), text.as_str(), body.as_str()), ("out", "alto", "male"));
+        assert_eq!(dialect, CASTELLANO);
+        // and before them it works too
+        let (name, text, body, dialect) =
+            spanish_args(&args(&["--dialect", "rioplatense", "out", "alto", "female"])).unwrap();
+        assert_eq!((name.as_str(), text.as_str(), body.as_str()), ("out", "alto", "female"));
+        assert_eq!(dialect, RIOPLATENSE);
+        // no flag: the neutro default, no words eaten
+        let (_, text, _, dialect) = spanish_args(&args(&["out", "alto"])).unwrap();
+        assert_eq!(text, "alto");
+        assert_eq!(dialect, NEUTRO);
+        assert!(spanish_args(&args(&["out", "--dialect"])).is_err());
     }
 }
 

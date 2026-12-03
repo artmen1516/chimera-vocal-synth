@@ -18,6 +18,7 @@ use super::japanese::Japanese;
 use super::korean::Korean;
 use super::mandarin::{Mandarin, MandarinLexicon, Pinyin};
 use super::russian::Russian;
+use super::finnish::Finnish;
 use super::turkish::Turkish;
 use super::planner::is_vowel;
 use super::{Segment, Syllable};
@@ -38,7 +39,10 @@ pub(crate) const ONSETS_EN: &[&str] = &[
 #[rustfmt::skip]
 pub(crate) const ONSETS_ES: &[&str] = &[
     "p", "b", "t", "d", "k", "g", "f", "s", "x", "θ", "ʃ", "ʒ", "ʝ", "m", "n", "ɲ", "l", "r", "ɾ", "w", "j", "tʃ", "h", "β", "ð", "ɣ",
-    "pl", "bl", "kl", "gl", "fl", "pr", "br", "tr", "dr", "kr", "gr", "fr", "ks",
+    // the scanner emits the tap ɾ, not r, for a single r; rr is the trill r (kept above)
+    "pl", "bl", "kl", "gl", "fl", "pɾ", "bɾ", "tɾ", "dɾ", "kɾ", "gɾ", "fɾ", "ks",
+    // a voiced stop between vowels is its fricative allophone (β ð ɣ) before a glide or tap
+    "βɾ", "ðɾ", "ɣɾ", "βj", "ðj", "ɣj", "βw", "ðw", "ɣw",
     "pj", "bj", "tj", "dj", "kj", "gj", "fj", "sj", "mj", "nj", "lj", "rj", "xj",
     "pw", "bw", "tw", "dw", "kw", "gw", "fw", "sw", "mw", "nw", "lw", "rw", "xw",
     "tʃj", "tʃw",
@@ -325,6 +329,17 @@ impl<W: WordSource> FrontEnd for English<'_, W> {
     }
 }
 
+/// Pinyin tone marks and tone digits that Spanish does not use: a word carrying one is pinyin's,
+/// even when Spanish is the selected Latin-script language. The router scans through them so the
+/// whole pinyin word is offered to `Pinyin` instead of Spanish claiming a prefix ("n" of "nǐhǎo").
+fn is_pinyin_only(c: char) -> bool {
+    matches!(c,
+        'ā' | 'ē' | 'ī' | 'ō' | 'ū' | 'ǖ'
+        | 'ǎ' | 'ě' | 'ǐ' | 'ǒ' | 'ǔ' | 'ǚ'
+        | 'à' | 'è' | 'ì' | 'ò' | 'ù' | 'ǜ'
+        | '0'..='9')
+}
+
 /// Spanish, through a [`WordSource`] (the Spanish G2P and its dialects). Words are made of ASCII
 /// letters and the Spanish written accents; syllables follow the Spanish onsets and the written
 /// accents split the spelling ([pa-ís], [dí-a]).
@@ -335,7 +350,10 @@ impl<W: WordSource> FrontEnd for Spanish<'_, W> {
         c.is_ascii_alphabetic() || c == '\'' || matches!(c, 'á' | 'é' | 'í' | 'ó' | 'ú' | 'ü' | 'ñ' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ü' | 'Ñ')
     }
     fn continues(&self, c: char) -> bool {
-        self.starts(c) || c == '-'
+        self.starts(c) || c == '-' || is_pinyin_only(c)
+    }
+    fn claims(&self, word: &str) -> bool {
+        !word.chars().any(is_pinyin_only)
     }
     fn word(&self, tok: &str) -> Vec<Syllable> {
         // typed hyphens split syllables explicitly ("gra-cias"); otherwise the G2P decides
@@ -364,8 +382,10 @@ enum Token {
 }
 
 /// Words (with the index of the front end that claims them), melisma marks and phrase punctuation,
-/// in order. For English and Hangul this is
-/// `text.match(/[A-Za-z'][A-Za-z'\-]*|[가-힣]+|(?<=\s|^)[~-](?=\s|$)|[.,;:!?\n]/g)`.
+/// in order. For English and precomposed Hangul this is the TypeScript engine's
+/// `text.match(/[A-Za-z'][A-Za-z'\-]*|[가-힣]+|(?<=\s|^)[~-](?=\s|$)|[.,;:!?\n]/g)`, except that
+/// a lone mark may also be followed by punctuation (`(?=\s|$|[.,;:!?…])`, any of
+/// [`is_lyric_punct`]): TypeScript dropped "star ~, how"'s hold, and its fixture has no such case.
 fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
     let s: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -399,7 +419,10 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
             i = j;
             continue;
         }
-        let melisma = (c == '~' || c == '-') && (i == 0 || js_is_space(s[i - 1])) && (i + 1 == s.len() || js_is_space(s[i + 1]));
+        // a "-" or "~" standing alone, though punctuation may follow it ("star ~,": dropped before,
+        // and the song came out a syllable short). On a word's edge ("~f", "g~") it holds nothing
+        let melisma = (c == '~' || c == '-') && (i == 0 || js_is_space(s[i - 1]))
+            && (i + 1 == s.len() || js_is_space(s[i + 1]) || is_lyric_punct(s[i + 1]));
         if melisma || is_lyric_punct(c) {
             out.push(Token::Mark(c));
         }
@@ -424,7 +447,7 @@ pub fn read_lyrics(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Syllable> {
             }
             Token::Mark(_) => {
                 if let Some(prev) = out.last() {
-                    let s = Syllable { text: "~".into(), onset: vec![], nucleus: prev.nucleus.clone(), coda: vec![], melisma: Some(true), word_end: prev.word_end, phrase_end: false, ..Default::default() };
+                    let s = Syllable { text: "~".into(), onset: vec![], nucleus: prev.nucleus.clone(), coda: vec![], melisma: Some(true), word_end: prev.word_end, phrase_end: false, offglide_share: prev.offglide_share, ..Default::default() };
                     out.push(s);
                 }
             }
@@ -466,17 +489,29 @@ pub enum Lang {
     En,
     Tr,
     Es,
+    Fi,
 }
 
 /// Lyrics → sung syllables through every built-in front end, with Latin script read as `lang`:
 /// pinyin (only words with tones; before the Latin-script language, which shares its alphabet),
-/// English (`g2p`), Turkish or Spanish, Korean, Russian, Japanese kana, and Mandarin with its
-/// lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the CLI
-/// all read lyrics through, so a new front end can't be missing from one of them.
+/// English (`g2p`), Turkish, Spanish or Finnish, Korean, Russian, Japanese kana, and Mandarin with
+/// its lexicon (empty: Han characters are skipped). The one list the app, the wasm engine and the
+/// CLI all read lyrics through, so a new front end can't be missing from one of them.
 pub fn lyrics_in(text: &str, g2p: &impl WordSource, zh: &MandarinLexicon, lang: Lang) -> Vec<Syllable> {
     match lang {
         Lang::En => read_lyrics(text, &[&Pinyin, &English(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
         Lang::Tr => read_lyrics(text, &[&Pinyin, &Turkish, &Korean, &Russian, &Japanese, &Mandarin(zh)]),
-        Lang::Es => read_lyrics(text, &[&Pinyin, &Spanish(g2p), &Korean, &Russian, &Japanese, &Mandarin(zh)]),
+        // Spanish before pinyin: "tú", "sí", "té" are both, and the selected language wins. A word
+        // carrying a pinyin-only tone mark or digit is declined by Spanish, so "nǐhǎo"/"ni3" stay pinyin.
+        Lang::Es => {
+            let nfc = super::spanish::normalize_spanish(text);
+            read_lyrics(&nfc, &[&Spanish(g2p), &Pinyin, &Korean, &Russian, &Japanese, &Mandarin(zh)])
+        }
+        Lang::Fi => {
+            let nfc = super::finnish::normalize_nfc(text);
+            let mut out = read_lyrics(&nfc, &[&Pinyin, &Finnish, &Korean, &Russian, &Japanese, &Mandarin(zh)]);
+            super::finnish::adjust_boundaries(&mut out);
+            out
+        }
     }
 }

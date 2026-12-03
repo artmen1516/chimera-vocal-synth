@@ -13,9 +13,9 @@ use chimera::phonetics::planner::{self, PhraseInput, PlanOptions};
 use chimera::phonetics::sing::{self, MelismaOptions, NoteOnOptions, SongOptions, SungNote};
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
-use chimera::phonetics::spanish::{Dialect, SpanishG2P};
+use chimera::phonetics::spanish::SpanishG2P;
 use chimera::phonetics::syllables::{Lang, lyrics_in};
-use chimera::phonetics::{Segment, Syllable, ipa, songs, turkish, vowel_data};
+use chimera::phonetics::{Segment, Syllable, finnish, ipa, songs, turkish, vowel_data};
 use chimera::voice::human_airway::HumanAirway;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -36,8 +36,6 @@ struct State {
     next_model: usize,
     /// the page's English G2P (one dictionary, loaded once)
     g2p: EnglishG2P,
-    /// Spanish spelling rules and its selected dialect
-    es: SpanishG2P,
     /// the Mandarin front end's lexicon (loaded once, when lyrics first need it)
     mandarin: MandarinLexicon,
 }
@@ -50,6 +48,18 @@ type Res = Result<Value, String>;
 
 fn arg<T: serde::de::DeserializeOwned>(req: &Value, key: &str) -> Result<T, String> {
     serde_json::from_value(req.get(key).cloned().unwrap_or(Value::Null)).map_err(|e| format!("{key}: {e}"))
+}
+
+/// Apply a request's `dialect` (a preset name: neutro, rioplatense, castellano) to a Spanish G2P.
+/// One place instead of repeating the parsing; absent/null keeps the neutral default.
+fn apply_dialect(es: &mut SpanishG2P, req: &Value) -> Result<(), String> {
+    if let Some(d) = req.get("dialect").filter(|d| !d.is_null()) {
+        let name = d.as_str().ok_or("dialect: expected a preset name (neutro, rioplatense, castellano)")?;
+        let preset = chimera::phonetics::spanish::dialect_preset(name)
+            .ok_or_else(|| format!("dialect: unknown preset {name:?}"))?;
+        es.set_dialect(preset);
+    }
+    Ok(())
 }
 
 fn to_json<T: serde::Serialize>(v: &T) -> Res {
@@ -138,12 +148,11 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                 Lang::En => st.g2p.to_phrases(&text),
                 Lang::Tr => turkish::to_phrases(&text),
                 Lang::Es => {
-                    let mut es = st.es.clone();
-                    if let Some(d) = req.get("dialect").filter(|d| !d.is_null()) {
-                        es.set_dialect(serde_json::from_value::<Dialect>(d.clone()).map_err(|e| format!("dialect: {e}"))?);
-                    }
+                    let mut es = SpanishG2P::new();
+                    apply_dialect(&mut es, req)?;
                     es.to_phrases(&text)
                 }
+                Lang::Fi => finnish::to_phrases(&text),
             };
             to_json(&phrases)
         }
@@ -155,35 +164,34 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
                 Lang::En => to_json(&st.g2p.word(&word, reduce)),
                 Lang::Tr => to_json(&turkish::word(&word, true)),
                 Lang::Es => {
-                    let mut es = st.es.clone();
-                    if let Some(d) = req.get("dialect").filter(|d| !d.is_null()) {
-                        es.set_dialect(serde_json::from_value::<Dialect>(d.clone()).map_err(|e| format!("dialect: {e}"))?);
-                    }
+                    let mut es = SpanishG2P::new();
+                    apply_dialect(&mut es, req)?;
                     to_json(&es.word(&word, reduce))
                 }
+                Lang::Fi => to_json(&finnish::word(&word)),
             }
         }
         "zhLoad" => {
             st.mandarin.load(&arg::<String>(req, "text")?);
             Ok(json!(true))
         }
-        // every built-in front end: pinyin, English, Turkish or Spanish (`lang`, the language of
-        // Latin-script words; unset: English), Korean, Russian, and Mandarin once its lexicon is loaded
+        // every built-in front end: pinyin, English, Turkish, Spanish or Finnish (`lang`, the
+        // language of Latin-script words; unset: English), Korean, Russian, and Mandarin once its
+        // lexicon is loaded
         "lyricsToSyllables" => {
             let text = arg::<String>(req, "text")?;
             let lang = arg::<Option<Lang>>(req, "lang")?.unwrap_or_default();
             if lang == Lang::Es {
-                let mut es = st.es.clone();
-                if let Some(d) = req.get("dialect").filter(|d| !d.is_null()) {
-                    es.set_dialect(serde_json::from_value::<Dialect>(d.clone()).map_err(|e| format!("dialect: {e}"))?);
-                }
+                let mut es = SpanishG2P::new();
+                apply_dialect(&mut es, req)?;
                 to_json(&lyrics_in(&text, &es, &st.mandarin, lang))
             } else {
                 to_json(&lyrics_in(&text, &st.g2p, &st.mandarin, lang))
             }
         }
-        // Turkish needs no dictionary: its spelling rules are the G2P
+        // Turkish and Finnish need no dictionary: their spelling rules are the G2P
         "trPhrases" => to_json(&turkish::to_phrases(&arg::<String>(req, "text")?)),
+        "fiPhrases" => to_json(&finnish::to_phrases(&arg::<String>(req, "text")?)),
         // ---------------------------------------------------------------- creatures
         "creaturePreview" => {
             let id: String = arg(req, "id")?;

@@ -25,8 +25,10 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "eɪ" => (190.0, 70.0),
         "ɛ" => (150.0, 70.0),
         "æ" => (230.0, 80.0),
+        // Finnish open front ä (vowel_data.rs): as long as æ
+        "æ̞" => (230.0, 80.0),
         "a" => (230.0, 80.0),
-        "ɑ" => (240.0, 100.0),
+        "ɑ" | "ɑ̠" => (240.0, 100.0),
         "ɒ" => (240.0, 100.0),
         "ɔ" => (240.0, 100.0),
         "o" => (220.0, 80.0),
@@ -36,8 +38,8 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "ʊ̠" => (160.0, 60.0),
         "aʊ̠" => (240.0, 100.0),
         "u" => (210.0, 70.0),
-        // Mandarin's back u (vowel_data.rs): as long as u
-        "u̠" => (210.0, 70.0),
+        // Mandarin's back u and Finnish's close back u (vowel_data.rs): as long as u
+        "u̠" | "u̝" => (210.0, 70.0),
         "ʌ" => (140.0, 60.0),
         "ə" => (120.0, 60.0),
         "ɚ" => (180.0, 80.0),
@@ -60,9 +62,11 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "y" => (155.0, 55.0),
         "ø" => (190.0, 70.0),
         "ɯ" => (135.0, 40.0),
+        // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech)
+        "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
         // consonants
         "p" => (85.0, 50.0),
-        "t" => (75.0, 50.0),
+        "t" | "t̪" => (75.0, 50.0),
         "k" => (80.0, 60.0),
         "b" => (85.0, 60.0),
         "d" => (75.0, 50.0),
@@ -85,6 +89,7 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "n" => (60.0, 50.0),
         "ŋ" => (95.0, 45.0),
         "l" => (80.0, 40.0),
+        "l̪" => (80.0, 45.0),
         "ɫ" => (80.0, 40.0),
         "ɹ" => (80.0, 30.0),
         "w" => (80.0, 60.0),
@@ -116,6 +121,10 @@ pub struct SegInfo {
     /// the segment's aspiration as its front end decided it (None: the planner's English default)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspirated: Option<bool>,
+    /// voice-onset time; `Some(0.0)` marks an explicitly typed unaspirated IPA `˭` (distinct from a
+    /// front end that is merely unaspirated, e.g. Spanish `aspirated == Some(false)` with no `vot`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vot: Option<f64>,
 }
 
 /// Durations (s) for one phrase of segments (explicit `dur` values are kept).
@@ -210,7 +219,14 @@ pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegI
                 // back — keyed on whether that stop is aspirated (a Spanish one, unaspirated,
                 // takes nothing from the vowel, so there is nothing to repay)
                 let pv = if i > 0 { Some(inf[i - 1]) } else { None };
-                if stress > 0 && pv.is_some_and(|pv| pv.manner == Some(Manner::Stop) && pv.voiced != Some(true) && pv.aspirated != Some(false)) {
+                // +20 ms repay after a voiceless stop. A Spanish-unaspirated stop (`aspirated ==
+                // Some(false)`, no `vot`) takes nothing and repays nothing; an explicit IPA `˭`
+                // (`aspirated == Some(false)`, `vot == Some(0.0)`) keeps main's +20 ms.
+                if stress > 0
+                    && pv.is_some_and(|pv| pv.manner == Some(Manner::Stop)
+                        && pv.voiced != Some(true)
+                        && (pv.aspirated != Some(false) || pv.vot == Some(0.0)))
+                {
                     d += 20.0;
                 }
                 // Leave a short English nucleus room to voice between the preceding release
