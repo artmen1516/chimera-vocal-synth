@@ -334,10 +334,14 @@ impl<W: WordSource> FrontEnd for English<'_, W> {
 /// whole pinyin word is offered to `Pinyin` instead of Spanish claiming a prefix ("n" of "nǐhǎo").
 fn is_pinyin_only(c: char) -> bool {
     matches!(c,
+        // lowercase pinyin tone marks that are not also Spanish accents
         'ā' | 'ē' | 'ī' | 'ō' | 'ū' | 'ǖ'
-        | 'ǎ' | 'ě' | 'ǐ' | 'ǒ' | 'ǔ' | 'ǚ'
+        | 'ǎ' | 'ě' | 'ǐ' | 'ǒ' | 'ǔ' | 'ǚ' | 'ǘ'
         | 'à' | 'è' | 'ì' | 'ò' | 'ù' | 'ǜ'
-        | '0'..='9')
+        // uppercase pinyin-only counterparts; shared accents (Á É Í Ó Ú …) stay Spanish's
+        | 'Ā' | 'Ē' | 'Ī' | 'Ō' | 'Ū' | 'Ǖ'
+        | 'Ǎ' | 'Ě' | 'Ǐ' | 'Ǒ' | 'Ǔ' | 'Ǚ' | 'Ǘ'
+        | 'À' | 'È' | 'Ì' | 'Ò' | 'Ù' | 'Ǜ')
 }
 
 /// Spanish, through a [`WordSource`] (the Spanish G2P and its dialects). Words are made of ASCII
@@ -350,10 +354,10 @@ impl<W: WordSource> FrontEnd for Spanish<'_, W> {
         c.is_ascii_alphabetic() || c == '\'' || matches!(c, 'á' | 'é' | 'í' | 'ó' | 'ú' | 'ü' | 'ñ' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ü' | 'Ñ')
     }
     fn continues(&self, c: char) -> bool {
-        self.starts(c) || c == '-' || is_pinyin_only(c)
+        self.starts(c) || c == '-' || is_pinyin_only(c) || c.is_ascii_digit()
     }
     fn claims(&self, word: &str) -> bool {
-        !word.chars().any(is_pinyin_only)
+        !word.chars().any(|c| is_pinyin_only(c) || c.is_ascii_digit())
     }
     fn word(&self, tok: &str) -> Vec<Syllable> {
         // typed hyphens split syllables explicitly ("gra-cias"); otherwise the G2P decides
@@ -399,6 +403,7 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
         // either: the others read that span as they would without it ("café" stays English's "caf",
         // not "caf" and a pinyin "é"), and nothing in it is lost ("Zürich" is "Z" "rich", as on main)
         let mut word = None;
+        let mut token_end = i + 1;
         for (k, f) in front_ends.iter().enumerate() {
             if !f.starts(c) || barred[k] > i {
                 continue;
@@ -407,6 +412,7 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
             while j < s.len() && f.continues(s[j]) {
                 j += 1;
             }
+            token_end = j;
             let w: String = s[i..j].iter().collect();
             if f.claims(&w) {
                 word = Some((k, j, w));
@@ -418,6 +424,25 @@ fn lyric_tokens(text: &str, front_ends: &[&dyn FrontEnd]) -> Vec<Token> {
             out.push(Token::Word(k, w));
             i = j;
             continue;
+        }
+        // A trailing number must not poison a word no numeric-aware front end can claim. Retry a
+        // shorter word ending just before the first digit ("Hola2" → Spanish "Hola", then skip 2),
+        // matching Speak's numeric filtering. Valid pinyin numbers never reach here: `Pinyin` claims
+        // them first. No backtracking is offered for words without digits (MIXed stays English).
+        if let Some(first_digit) = (i..token_end).find(|&k| s[k].is_ascii_digit())
+            && first_digit > i
+        {
+            let shorter: String = s[i..first_digit].iter().collect();
+            for (k, f) in front_ends.iter().enumerate() {
+                if f.starts(c) && f.claims(&shorter) {
+                    out.push(Token::Word(k, shorter));
+                    i = first_digit;
+                    break;
+                }
+            }
+            if i == first_digit {
+                continue;
+            }
         }
         // a "-" or "~" standing alone, though punctuation may follow it ("star ~,": dropped before,
         // and the song came out a syllable short). On a word's edge ("~f", "g~") it holds nothing

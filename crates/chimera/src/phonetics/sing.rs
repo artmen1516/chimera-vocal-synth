@@ -142,6 +142,9 @@ pub struct SongOptions {
     pub t0: f64,
     /// vibrato depth (cents) on held vowels
     pub vibrato: f64,
+    /// language front end, for shared-IPA duration differences
+    #[serde(default)]
+    pub lang: super::syllables::Lang,
 }
 
 /// A bend's blending strength against the note's own pitch (6): it wins while it lasts.
@@ -346,7 +349,7 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
         }
         if !segs.is_empty() {
             // the planner lays segments out from t0 + 0.06: start so the first vowel lands on its beat
-            let mut plan = plan_utterance(&segs, &PlanOptions { body: o.body, t0: starts[i] - first_onset - 0.06, f0: Some(hz_of(i)), intonation: Some(Intonation::Flat), sung: Some(true), ..Default::default() });
+            let mut plan = plan_utterance(&segs, &PlanOptions { body: o.body, t0: starts[i] - first_onset - 0.06, f0: Some(hz_of(i)), intonation: Some(Intonation::Flat), sung: Some(true), lang: o.lang, ..Default::default() });
             if let Some(at) = next_onset {
                 // Let the folds part only when they can open and close before the next sound.
                 // The next phrase's first consonant or medial glide can start before its beat.

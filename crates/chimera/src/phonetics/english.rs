@@ -258,6 +258,16 @@ impl WordSource for EnglishG2P {
 
 /// `s.split(/(<class>+)/)`: the pieces between runs of delimiter characters, with the runs.
 pub(crate) fn split_keeping(s: &str, delim: fn(char) -> bool) -> Vec<String> {
+    split_keeping_impl(s, delim, false)
+}
+
+/// `split_keeping`, preserving a period between digits as a decimal point. Used by Spanish only;
+/// English's historical number expansion emits its own phrase breaks and must not share this rule.
+pub(crate) fn split_keeping_preserve_decimal(s: &str, delim: fn(char) -> bool) -> Vec<String> {
+    split_keeping_impl(s, delim, true)
+}
+
+fn split_keeping_impl(s: &str, delim: fn(char) -> bool, preserve_decimal: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut chars = s.chars().peekable();
@@ -267,7 +277,11 @@ pub(crate) fn split_keeping(s: &str, delim: fn(char) -> bool) -> Vec<String> {
             continue;
         }
         // a period between two digits is a decimal point, not a sentence break ("2.5")
-        if c == '.' && cur.chars().last().is_some_and(|p| p.is_ascii_digit()) && chars.peek().is_some_and(|n| n.is_ascii_digit()) {
+        if preserve_decimal
+            && c == '.'
+            && cur.chars().last().is_some_and(|p| p.is_ascii_digit())
+            && chars.peek().is_some_and(|n| n.is_ascii_digit())
+        {
             cur.push(c);
             continue;
         }
@@ -383,15 +397,9 @@ fn expand_numbers(t: &str) -> String {
             digits.clear();
         }
     };
-    let mut chars = t.chars().peekable();
-    while let Some(c) = chars.next() {
+    for c in t.chars() {
         if c.is_ascii_digit() {
             digits.push(c);
-        } else if c == '.' && !digits.is_empty() && chars.peek().is_some_and(|n| n.is_ascii_digit()) {
-            // a decimal point ("2.5") is not a sentence break: split the two halves as separate
-            // numbers in one phrase, and don't emit the '.'
-            emit(&mut digits, &mut out);
-            out.push(' ');
         } else {
             emit(&mut digits, &mut out);
             out.push(c);

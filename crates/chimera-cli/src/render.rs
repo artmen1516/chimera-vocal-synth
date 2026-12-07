@@ -210,11 +210,11 @@ pub fn text_f0(body_name: &str) -> f64 {
 /// Say `text` the way `render text` does: CMUdict G2P, the phrase planner from t0 = 50 ms, the
 /// body's speaking f0, 300 ms of tail. `chimera compare tsp` measures exactly these renders.
 pub fn say(g: &EnglishG2P, text: &str, body_name: &str) -> Result<Spoken, String> {
-    say_phrases(&g.to_phrases(text), body_name, true)
+    say_phrases(&g.to_phrases(text), body_name, true, Lang::En)
 }
 
 /// Say phrases from any G2P the way `render text` does (see [`say`]).
-fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Result<Spoken, String> {
+fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool, lang: Lang) -> Result<Spoken, String> {
     let b = body(body_name)?;
     let f0 = text_f0(body_name);
     let shown: Vec<String> = phrases
@@ -249,6 +249,7 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Res
             t0: 0.05,
             f0: Some(f0),
             english_speech,
+            lang,
             ..Default::default()
         },
     );
@@ -285,7 +286,7 @@ pub fn finnish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let name = arg(a, 0, "out/finnish");
     let text = arg(a, 1, "Revontulet leiskuvat talven yllä.");
     let body_name = arg(a, 2, "female");
-    let s = say_phrases(&finnish::to_phrases(text), body_name, false)?;
+    let s = say_phrases(&finnish::to_phrases(text), body_name, false, Lang::Fi)?;
     println!("{}", s.shown);
     let file = wav_name(name);
     ctx.write_wav(&file, &s.out)?;
@@ -299,7 +300,7 @@ pub fn turkish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let name = arg(a, 0, "out/turkish");
     let text = arg(a, 1, "Merhaba, nasılsın?");
     let body_name = arg(a, 2, "male");
-    let s = say_phrases(&turkish::to_phrases(text), body_name, false)?;
+    let s = say_phrases(&turkish::to_phrases(text), body_name, false, Lang::Tr)?;
     println!("{}", s.shown);
     let file = wav_name(name);
     ctx.write_wav(&file, &s.out)?;
@@ -346,6 +347,7 @@ pub fn song(ctx: &Ctx, a: &[String]) -> Result<(), String> {
                 bpm: song.bpm,
                 t0: 0.3,
                 vibrato: 35.0,
+                lang: Lang::En,
                 ..Default::default()
             },
         );
@@ -607,13 +609,13 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let raw: Vec<[f64; 2]> = serde_json::from_value(j["notes"].clone()).map_err(|e| format!("notes: {e}"))?;
     // "syllables" sing what a language front end wrote; otherwise the lyrics go through the front
     // ends, Latin script read as "lang" ("en", the default, "tr" or "es"), with "dialect" for Spanish
+    let lang = match j.get("lang") {
+        None => Lang::En,
+        Some(l) => serde_json::from_value(l.clone()).map_err(|e| format!("lang: {e}"))?,
+    };
     let syl: Vec<Syllable> = if j.get("syllables").is_some() {
         serde_json::from_value(j["syllables"].clone()).map_err(|e| format!("syllables: {e}"))?
     } else {
-        let lang = match j.get("lang") {
-            None => Lang::En,
-            Some(l) => serde_json::from_value(l.clone()).map_err(|e| format!("lang: {e}"))?,
-        };
         let dialect = match j.get("dialect") {
             None => None,
             Some(d) => {
@@ -646,7 +648,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
         if phrase.is_empty() {
             return;
         }
-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, ..Default::default() });
+        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, lang, ..Default::default() });
         v.schedule(&plan.gestures);
         *end = js_max(*end, plan.end);
         phrase.clear();
@@ -1019,7 +1021,7 @@ pub fn spanish(ctx: &Ctx, a: &[String]) -> Result<(), String> {
     let (name, text, body_name, dialect) = spanish_args(a)?;
     let mut g = SpanishG2P::new();
     g.set_dialect(dialect);
-    let s = say_phrases(&g.to_phrases(&text), &body_name, false)?;
+    let s = say_phrases(&g.to_phrases(&text), &body_name, false, Lang::Es)?;
     println!("{}", s.shown);
     let file = wav_name(&name);
     ctx.write_wav(&file, &s.out)?;

@@ -11,7 +11,7 @@
 //! *reír* (read as the glide [ja] of *riar* — written accents are the only hiatus signal),
 //! and cross-word s–voicing beyond the same word.
 
-use super::english::{is_phrase_punct, split_keeping};
+use super::english::{is_phrase_punct, split_keeping_preserve_decimal};
 use super::syllables::WordSource;
 use super::{Intonation, Phrase, Segment};
 use serde::{Deserialize, Serialize};
@@ -144,7 +144,7 @@ impl SpanishG2P {
         // some keyboards and pastes give decomposed accents (a + combining acute); compose them
         // before splitting words, or the mark breaks the word and its syllable
         let normalized = normalize_spanish(text).replace('’', "'");
-        let parts = split_keeping(&normalized, is_phrase_punct);
+        let parts = split_keeping_preserve_decimal(&normalized, is_phrase_punct);
         let mut words: Vec<String> = Vec::new();
         let mut flush = |delim: &str, words: &mut Vec<String>| {
             if words.is_empty() {

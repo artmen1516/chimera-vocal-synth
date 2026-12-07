@@ -244,6 +244,9 @@ pub struct PlanOptions {
     pub body: BodyMix,
     /// voice-clock start time (s)
     pub t0: f64,
+    /// language front end, for shared-IPA duration differences
+    #[serde(default)]
+    pub lang: super::syllables::Lang,
     /// speaking-rate multiplier (>1 = faster)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<f64>,
@@ -417,7 +420,7 @@ pub fn plan_utterance(input: &[Segment], o: &PlanOptions) -> Plan {
         }
         let d = phoneme(&s.ipa, body);
         SegInfo { vowel: false, manner: d.map(|d| d.manner), voiced: Some(d.is_some_and(|d| d.voicing == Voicing::Voiced)), dur: d.map(|d| d.dur), aspirated: s.aspirated, vot: s.vot }
-    }, english_speech);
+    }, english_speech, o.lang);
     let timed = input.iter().zip(&durs).enumerate().map(|(i, (s, d))| {
         // Resolve English's contextual default before expanding diphthongs. Timed singing
         // and live notes keep their existing release rule, as do front ends with their own timing.

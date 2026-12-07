@@ -348,15 +348,53 @@ fn spanish_stops_are_not_aspirated() {
 
 #[test]
 fn spanish_oi_is_180_80_not_a_global_change() {
-    use chimera::phonetics::durations::{SegInfo, klatt_durations};
+    use chimera::phonetics::durations::{SegInfo, inherent_ms_lang, klatt_durations_lang};
 
     // Spanish `oi` (o+i diphthong) is shorter than English's `ɔɪ`/Finnish `oi`; it is not globalized.
     let segs = g2p().word("oigo", false);
     assert!(segs.iter().any(|s| s.ipa == "oi"), "{segs:?}");
-    let durs = klatt_durations(&segs, |_| SegInfo::default());
+    let durs = klatt_durations_lang(&segs, |_| SegInfo::default(), Lang::Es);
     let d = durs[segs.iter().position(|s| s.ipa == "oi").unwrap()];
-    // inherent 180 ms; not Finnish's 230 ms; `oi` first in `durations::table`, not shadowed/global
+    // inherent 180 ms; not Finnish's 230 ms; `oi` per-language in `durations::table`, not shadowed/global
     assert!(d < 0.23 && d > 0.10, "oi dur {d}");
+    assert_eq!(inherent_ms_lang("oi", Lang::Es), Some((180.0, 80.0)));
+    // Finnish `oi` must keep main's shared 230/120 timing; `Soi!` must not inherit Spanish `oi`.
+    assert_eq!(inherent_ms_lang("oi", Lang::Fi), Some((230.0, 120.0)));
+    assert_eq!(inherent_ms_lang("oi", Lang::En), Some((230.0, 120.0)));
+}
+
+#[test]
+fn es_sing_keeps_pinyin_only_marks_and_digit_suffix_spanish_fallback() {
+    let g = g2p();
+
+    let nihao = lyrics_es("NǏHǍO", &g);
+    assert_eq!(nihao.len(), 2, "{nihao:?}");
+    assert_eq!(nihao[0].text, "NǏ");
+    assert_eq!(nihao[0].nucleus.ipa, "i");
+    assert_eq!(nihao[1].text, "HǍO");
+    assert_eq!(nihao[1].nucleus.ipa, "aʊ̠");
+    // Selected Spanish does not take Mandarin pinyin back because `o`/`a` are Spanish letters.
+    assert!(!nihao.iter().any(|s| s.nucleus.ipa == "o" && s.nucleus.stress == Some(1) && s.text == "O"));
+
+    let lv = lyrics_es("lǘ", &g);
+    assert_eq!(lv.len(), 1, "{lv:?}");
+    assert_eq!(lv[0].nucleus.ipa, "y");
+    assert_eq!(lv[0].onset.iter().map(|s| s.ipa.as_str()).collect::<Vec<_>>(), ["l"]);
+
+    let hola2 = lyrics_es("Hola2", &g);
+    assert_eq!(hola2.len(), 2, "{hola2:?}");
+    assert_eq!(hola2[0].nucleus.ipa, "o");
+    assert_eq!(hola2[1].nucleus.ipa, "a");
+    assert_eq!(hola2[1].onset.iter().map(|s| s.ipa.as_str()).collect::<Vec<_>>(), ["l"]);
+
+    // Do not break numeric pinyin or Spanish accents while widening Spanish's rejection check.
+    for (text, expected) in [("ni3", 1), ("ni3hao3", 2), ("de5", 1), ("Xī'ān", 2), ("Nǚ", 1)] {
+        let got = lyrics_es(text, &g);
+        assert_eq!(got.len(), expected, "{text}: {got:?}");
+    }
+    for text in ["PAÍS", "MAÑANA", "PINGÜINO", "tú", "sí", "té", "Córdoba", "Hola"] {
+        assert!(!lyrics_es(text, &g).is_empty(), "{text}");
+    }
 }
 
 #[test]

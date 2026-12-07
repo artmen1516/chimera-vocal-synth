@@ -8,6 +8,7 @@
 
 use super::Segment;
 use super::inventory::Manner;
+use super::syllables::Lang;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -16,7 +17,11 @@ use std::collections::BTreeMap;
 const BETWEEN_STOPS_MIN_MS: f64 = 100.0;
 
 /// Klatt's inherent / minimum durations (ms).
-fn table(ipa: &str) -> Option<(f64, f64)> {
+fn table(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
+    if ipa == "oi" {
+        // Spanish shortens its shared-IPA `oi`; Finnish and the other front ends keep 230/120.
+        return Some(if lang == Lang::Es { (180.0, 80.0) } else { (230.0, 120.0) });
+    }
     Some(match ipa {
         // vowels
         "i" => (155.0, 55.0),
@@ -51,7 +56,6 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "ai" => (180.0, 80.0),
         "au" => (180.0, 80.0),
         "ei" => (180.0, 80.0),
-        "oi" => (180.0, 80.0),
         "eu" => (180.0, 80.0),
         "ou" => (180.0, 80.0),
         "ui" => (180.0, 80.0),
@@ -62,8 +66,8 @@ fn table(ipa: &str) -> Option<(f64, f64)> {
         "y" => (155.0, 55.0),
         "ø" => (190.0, 70.0),
         "ɯ" => (135.0, 40.0),
-        // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech)
-        // Spanish `oi` (180/80 above) takes precedence; Finnish `oi` shares this 230/120 reading.
+        // Finnish diphthongs (shared duration before `plan_timed` splits them 55/45 in speech);
+        // `oi` was handled per language above.
         "ie" | "ʊɔ" | "yœ" | "ɑ̠i" | "ɑ̠u̝" | "ou̝" | "æ̞i" | "œi" | "u̝i" | "yi" | "æ̞y" | "œy" | "eu̝" | "iu̝" | "ey" | "iy" => (230.0, 120.0),
         // consonants
         "p" => (85.0, 50.0),
@@ -105,7 +109,12 @@ const NUCLEUS_VOWEL_MIN: f64 = 0.04;
 
 /// Klatt's inherent and minimum duration (ms) of a phoneme, if the table has it.
 pub fn inherent_ms(ipa: &str) -> Option<(f64, f64)> {
-    table(ipa)
+    table(ipa, Lang::En)
+}
+
+/// Klatt's inherent and minimum duration (ms) for `lang`, if the table has it.
+pub fn inherent_ms_lang(ipa: &str, lang: Lang) -> Option<(f64, f64)> {
+    table(ipa, lang)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -130,10 +139,15 @@ pub struct SegInfo {
 
 /// Durations (s) for one phrase of segments (explicit `dur` values are kept).
 pub fn klatt_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo) -> Vec<f64> {
-    speech_durations(segs, info, false)
+    klatt_durations_lang(segs, info, Lang::En)
 }
 
-pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo, english_speech: bool) -> Vec<f64> {
+/// Durations (s), selecting language-specific entries such as shared-IPA `oi`.
+pub fn klatt_durations_lang(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo, lang: Lang) -> Vec<f64> {
+    speech_durations(segs, info, false, lang)
+}
+
+pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegInfo, english_speech: bool, lang: Lang) -> Vec<f64> {
     let n = segs.len();
     let inf: Vec<SegInfo> = segs.iter().map(info).collect();
     // words: index ranges split after wordEnd
@@ -166,7 +180,7 @@ pub(super) fn speech_durations(segs: &[Segment], info: impl Fn(&Segment) -> SegI
                 return d;
             }
             let fallback = inf[i].dur.unwrap_or(0.08);
-            let (inh0, min0) = table(&s.ipa).unwrap_or((1000.0 * fallback, 600.0 * fallback));
+            let (inh0, min0) = table(&s.ipa, lang).unwrap_or((1000.0 * fallback, 600.0 * fallback));
             let (inh, mut min, mut p) = (inh0, min0, 1.0f64);
             if inf[i].vowel {
                 let stress = s.stress.unwrap_or(0);
