@@ -374,6 +374,11 @@ const ES_TRILL_SPEED: f64 = 7.0;
 /// the jaw during a Spanish trill: after an open vowel it stayed at /a/'s opening, leaving the tip a
 /// long way to travel to each strike
 const ES_TRILL_JAW: f64 = 0.9;
+/// how early (s) and how firmly the jaw closes for a Spanish trill: starting with the trill at
+/// strength 4 against /a/'s 1.6, the sung jaw was still at 1.4 on the first strike of "carro" and
+/// "barro" (1.0 with these), and native listening (2026-12-08) preferred the earlier close
+const ES_TRILL_JAW_LEAD: f64 = 0.04;
+const ES_TRILL_JAW_STRENGTH: f64 = 40.0;
 /// a Spanish tap is one brief touch (s): held for its whole span (1.4x after a consonant) the
 /// "gr" of "regresa" sealed ~70 ms and was heard as a cut
 const ES_TAP_CONTACT: f64 = 0.02;
@@ -625,7 +630,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 let speed = if spanish { ES_TRILL_SPEED } else { TRILL_SPEED };
                 let strike = trill_strike(&def.targets, short);
                 if spanish {
-                    gestures.push(Gesture::new(t0, t1, 0.02, 0.02, 4.0, one(ArticKey::Jaw, ES_TRILL_JAW)).label("trill jaw"));
+                    gestures.push(Gesture::new(t0 - ES_TRILL_JAW_LEAD, t1, 0.02, 0.02, ES_TRILL_JAW_STRENGTH, one(ArticKey::Jaw, ES_TRILL_JAW)).label("trill jaw"));
                 }
                 let n = js_max(2.0, js_round(dur * hz));
                 let mut k = 0.0;
