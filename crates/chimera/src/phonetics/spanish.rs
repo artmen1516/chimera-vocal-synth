@@ -216,7 +216,10 @@ impl SpanishG2P {
                 .map(|p| {
                     let (ipa, stress, length) = match p {
                         Piece::C(c) => (c.to_string(), 0, None),
-                        Piece::Trill => ("r".to_string(), 0, Some(1.4)),
+                        // rr keeps its own piece (it is a trill where a single r is a tap) but no longer
+                        // stretches: at 1.4x it ran ~145 ms, which native listening (2026-12-08) heard
+                        // as stuck; the planner's faster Spanish strikes give it three contacts instead
+                        Piece::Trill => ("r".to_string(), 0, None),
                         Piece::V(v, accent) => {
                             let s = stress.get(nucleus).copied().unwrap_or(0);
                             nucleus += 1;

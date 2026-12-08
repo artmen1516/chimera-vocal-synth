@@ -6,6 +6,7 @@ use chimera::anatomy::human::{BODY_FEMALE, BODY_MALE, HumanBody};
 use chimera::phonetics::Segment;
 use chimera::phonetics::planner::{PlanOptions, plan_utterance};
 use chimera::phonetics::spanish::SpanishG2P;
+use chimera::phonetics::syllables::Lang;
 use chimera::voice::human_voice::{HumanVoice, SourcePatch};
 
 const FS: f64 = 48000.0;
@@ -55,12 +56,13 @@ fn a_trill_stays_voiced_and_releases_without_a_burst() {
 #[test]
 fn spanish_rr_gets_an_extra_cycle_without_lengthening_word_initial_r() {
     let g = SpanishG2P::new();
-    let options = PlanOptions { body: "male".into(), t0: 0.05, f0: Some(112.0), ..Default::default() };
+    // planned as Spanish, as Speak and Sing plan it
+    let options = PlanOptions { body: "male".into(), t0: 0.05, f0: Some(112.0), lang: Lang::Es, ..Default::default() };
     let cycles = |word: &str| {
         let plan = plan_utterance(&g.word(word, false), &options);
         plan.gestures.iter().filter(|gesture| gesture.label_str() == "r").count()
     };
-    // At 20 Hz each cycle contributes a closure and, except after the last one, an opening.
+    // Each cycle contributes a closure and, except after the last one, an opening.
     // Orthographic rr gets three strikes; initial single r retains the two-cycle timing.
     assert_eq!(cycles("guerra"), 5);
     assert_eq!(cycles("régimen"), 3);
@@ -69,7 +71,7 @@ fn spanish_rr_gets_an_extra_cycle_without_lengthening_word_initial_r() {
 #[test]
 fn spanish_guerra_renders_repeated_contacts() {
     let g = SpanishG2P::new();
-    let plan = plan_utterance(&g.word("guerra", false), &PlanOptions { body: "male".into(), t0: 0.05, f0: Some(112.0), ..Default::default() });
+    let plan = plan_utterance(&g.word("guerra", false), &PlanOptions { body: "male".into(), t0: 0.05, f0: Some(112.0), lang: Lang::Es, ..Default::default() });
     let mut voice = HumanVoice::new(FS, BODY_MALE, 2);
     voice.set_source(&SourcePatch::f0(112.0));
     voice.schedule(&plan.gestures);
@@ -87,4 +89,38 @@ fn spanish_guerra_renders_repeated_contacts() {
     }
     eprintln!("Spanish guerra: {dips} audible contact dips in the trill");
     assert!(dips >= 3, "only {dips} contact dips in the trill");
+}
+
+/// Spanish plans (`lang: Es`, as Speak and Sing use) for a word: its /r/ strikes as (start, end) of
+/// each closure, and the trill's span. Strikes and the openings between them share the label "r";
+/// a strike is the gesture that ends with a `release_hold`.
+fn spanish_trill(word: &str, body: &str, lang: Lang) -> (Vec<(f64, f64)>, f64) {
+    let g = SpanishG2P::new();
+    let plan = plan_utterance(&g.word(word, false), &PlanOptions { body: body.into(), t0: 0.05, f0: Some(112.0), lang, ..Default::default() });
+    let strikes = plan.gestures.iter().filter(|x| x.label_str() == "r" && x.release_hold.is_some()).map(|x| (x.t0, x.t1)).collect();
+    let r = plan.segments.iter().find(|s| s.ipa == "r").unwrap();
+    (strikes, r.t1 - r.t0)
+}
+
+#[test]
+fn spanish_trill_is_faster_with_shorter_contacts_and_other_languages_keep_theirs() {
+    // native listening (2026-12-08): the Spanish rr sounded stuck at 20 Hz with 45% contact
+    for body in ["male", "female"] {
+        let (rr, span) = spanish_trill("perro", body, Lang::Es);
+        let period = (rr[1].0 - rr[0].0) * 1000.0;
+        let contact = (rr[0].1 - rr[0].0) * 1000.0;
+        eprintln!("{body} perro (es): {} strikes over {:.0} ms, every {period:.1} ms, contact {contact:.1} ms", rr.len(), span * 1000.0);
+        // strikes spread evenly over the span: the cycle is span / round(span x 25 Hz)
+        assert!((30.0..=45.0).contains(&period), "{body}: strike every {period:.1} ms, not 22-33 per second");
+        assert!(contact <= 0.35 * period, "{body}: contact {contact:.1} ms of a {period:.1} ms cycle");
+        assert!(rr.len() >= 3, "{body}: rr has {} strikes; it keeps more than a single r", rr.len());
+        let (r, _) = spanish_trill("régimen", body, Lang::Es);
+        assert!(r.len() < rr.len(), "{body}: initial r ({}) should strike less than rr ({})", r.len(), rr.len());
+        // English plans of the same segments keep the 20 Hz trill
+        let (en, _) = spanish_trill("perro", body, Lang::En);
+        let en_period = (en[1].0 - en[0].0) * 1000.0;
+        let en_contact = (en[0].1 - en[0].0) * 1000.0;
+        assert!(en_period > 45.0, "{body}: English trill sped up to every {en_period:.1} ms");
+        assert!(en_contact > 0.4 * en_period, "{body}: English contact shrank to {en_contact:.1} ms");
+    }
 }

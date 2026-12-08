@@ -359,6 +359,36 @@ const TRILL_STRIKE: f64 = 0.45;
 const TRILL_RAMP: f64 = 0.004;
 const TRILL_SPEED: f64 = 3.5;
 const TRILL_OPEN: f64 = 1.6;
+/// Spanish /r/ (native listening, 2026-12-08): at 20 Hz with 45% contact the rr of "perro" and
+/// "tierra" sounded stuck, a row of stop-like closures with a broadband click. Spanish trills run
+/// faster with brief, light contacts, so Spanish plans strike at 25 Hz, in contact for a third of
+/// each cycle, and stop the tongue tip 1.5 mm short of a full seal. Other languages keep the shape
+/// above.
+const ES_TRILL_HZ: f64 = 25.0;
+const ES_TRILL_STRIKE: f64 = 0.33;
+const ES_TRILL_SHORT_OF_CONTACT: f64 = 0.15;
+
+/// a trill's strikes per second, the part of each cycle in contact, and how far (cm) a strike
+/// stops short of the place, for the language being planned
+fn trill_shape(lang: super::syllables::Lang) -> (f64, f64, f64) {
+    match lang {
+        super::syllables::Lang::Es => (ES_TRILL_HZ, ES_TRILL_STRIKE, ES_TRILL_SHORT_OF_CONTACT),
+        _ => (TRILL_HZ, TRILL_STRIKE, 0.0),
+    }
+}
+
+/// a strike's target: the place itself, or `short` cm back from it (tongue only)
+fn trill_strike(closed: &ArticPatch, short: f64) -> ArticPatch {
+    let mut t = closed.clone();
+    if short > 0.0 {
+        for (k, v) in closed.iter() {
+            if matches!(k, ArticKey::TtY | ArticKey::TbY) {
+                t.set(k, v - short);
+            }
+        }
+    }
+    t
+}
 
 /// where a trill's articulator is pulled back to between strikes: away from the place by
 /// `TRILL_OPEN` (cm) for the tongue, by an open lip gap for the lips
@@ -574,12 +604,14 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 // with tight ramps: with a stop's 30 ms ramp-in and 18 ms ramp-out the strikes
                 // overlapped into one held near-closure and the voice stopped for ~90 ms (Spanish
                 // "perro" sounded wrong; tests/trill.rs)
-                let n = js_max(2.0, js_round(dur * TRILL_HZ));
+                let (hz, contact, short) = trill_shape(o.lang);
+                let strike = trill_strike(&def.targets, short);
+                let n = js_max(2.0, js_round(dur * hz));
                 let mut k = 0.0;
                 while k < n {
                     let a = t0 + (k / n) * dur;
-                    let b = a + TRILL_STRIKE * dur / n;
-                    gestures.push(Gesture::new(a, b, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&def.targets)).speed(TRILL_SPEED).release_hold(TRILL_RAMP).label(def.ipa));
+                    let b = a + contact * dur / n;
+                    gestures.push(Gesture::new(a, b, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&strike)).speed(TRILL_SPEED).release_hold(TRILL_RAMP).label(def.ipa));
                     if k + 1.0 < n {
                         gestures.push(Gesture::new(b + 2.0 * TRILL_RAMP, a + dur / n - TRILL_RAMP, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&trill_open(&def.targets))).speed(TRILL_SPEED).label(def.ipa));
                     }

@@ -132,7 +132,8 @@ fn tap_and_trill_rules() {
     let initial_trill = g.word("régimen", false).into_iter().find(|s| s.ipa == "r").unwrap();
     let tap = g.word("caro", false).into_iter().find(|s| s.ipa == "ɾ").unwrap();
     let cluster_tap = g.word("crecí", false).into_iter().find(|s| s.ipa == "ɾ").unwrap();
-    assert_eq!(trill.length, Some(1.4));
+    // rr is unstretched since 2026-12-08: Spanish plans strike faster instead (tests/trill.rs)
+    assert_eq!(trill.length, None);
     assert_eq!(initial_trill.length, None);
     assert_eq!(tap.length, None);
     assert_eq!(cluster_tap.length, Some(1.4));
