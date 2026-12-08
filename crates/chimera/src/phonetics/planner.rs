@@ -367,6 +367,16 @@ const TRILL_OPEN: f64 = 1.6;
 const ES_TRILL_HZ: f64 = 25.0;
 const ES_TRILL_STRIKE: f64 = 0.33;
 const ES_TRILL_SHORT_OF_CONTACT: f64 = 0.15;
+/// Spanish trill articulator speed: at TRILL_SPEED (3.5) and 25 Hz the tip dropped only ~1.3 cm of
+/// TRILL_OPEN's 1.6 between sung strikes, so two contacts merged into one long voiced closure that
+/// native listening (2026-12-08) heard as a French-like "gr" ("cagro" for carro)
+const ES_TRILL_SPEED: f64 = 7.0;
+/// the jaw during a Spanish trill: after an open vowel it stayed at /a/'s opening, leaving the tip a
+/// long way to travel to each strike
+const ES_TRILL_JAW: f64 = 0.9;
+/// a Spanish tap is one brief touch (s): held for its whole span (1.4x after a consonant) the
+/// "gr" of "regresa" sealed ~70 ms and was heard as a cut
+const ES_TAP_CONTACT: f64 = 0.02;
 
 /// a trill's strikes per second, the part of each cycle in contact, and how far (cm) a strike
 /// stops short of the place, for the language being planned
@@ -597,6 +607,12 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
             Manner::Stop if pre_placed_behind_closure(&segs, i) => add_oral(&def.targets, t0 + js_min(PLACED_CLOSURE_DELAY, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
             Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
+            // a Spanish tap is one trill strike: a stop's 45 ms release hold kept the tip sealed
+            // ~70 ms in sung "regresa", heard as a cut at "gre"
+            Manner::Tap if o.lang == super::syllables::Lang::Es => {
+                let b = t0 + js_min(dur, ES_TAP_CONTACT);
+                gestures.push(Gesture::new(t0, b, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&def.targets)).speed(ES_TRILL_SPEED).release_hold(TRILL_RAMP).label(def.ipa));
+            }
             Manner::Tap => add_oral(&def.targets, t0, t1, 2.8, def.ipa),
             Manner::Trill => {
                 // driven trill: the articulator strikes the place and is pulled back between
@@ -605,15 +621,20 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                 // overlapped into one held near-closure and the voice stopped for ~90 ms (Spanish
                 // "perro" sounded wrong; tests/trill.rs)
                 let (hz, contact, short) = trill_shape(o.lang);
+                let spanish = o.lang == super::syllables::Lang::Es;
+                let speed = if spanish { ES_TRILL_SPEED } else { TRILL_SPEED };
                 let strike = trill_strike(&def.targets, short);
+                if spanish {
+                    gestures.push(Gesture::new(t0, t1, 0.02, 0.02, 4.0, one(ArticKey::Jaw, ES_TRILL_JAW)).label("trill jaw"));
+                }
                 let n = js_max(2.0, js_round(dur * hz));
                 let mut k = 0.0;
                 while k < n {
                     let a = t0 + (k / n) * dur;
                     let b = a + contact * dur / n;
-                    gestures.push(Gesture::new(a, b, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&strike)).speed(TRILL_SPEED).release_hold(TRILL_RAMP).label(def.ipa));
+                    gestures.push(Gesture::new(a, b, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&strike)).speed(speed).release_hold(TRILL_RAMP).label(def.ipa));
                     if k + 1.0 < n {
-                        gestures.push(Gesture::new(b + 2.0 * TRILL_RAMP, a + dur / n - TRILL_RAMP, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&trill_open(&def.targets))).speed(TRILL_SPEED).label(def.ipa));
+                        gestures.push(Gesture::new(b + 2.0 * TRILL_RAMP, a + dur / n - TRILL_RAMP, TRILL_RAMP, TRILL_RAMP, 40.0, artic_targets(&trill_open(&def.targets))).speed(speed).label(def.ipa));
                     }
                     k += 1.0;
                 }

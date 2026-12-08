@@ -93,6 +93,8 @@ const CLOSING_ALVEOLAR: f64 = 0.6;
 const MIN_VOWEL: f64 = 0.05;
 /// a squeezed consonant keeps at least this long (s); a flap is 16 ms
 const MIN_CONSONANT: f64 = 0.012;
+/// the shortest a sung Spanish /r/ onset is given before fitting (s): three strikes at ~25 Hz
+const ES_SUNG_TRILL: f64 = 0.11;
 /// A phrase's first movement begins this long before its first segment (s): the planner lays
 /// segments out 60 ms after the plan's start, and a stop's closing begins 1 ms before that.
 const PHRASE_LEAD: f64 = 0.062;
@@ -237,6 +239,13 @@ pub fn plan_song(notes: &[SungNote], o: &SongOptions) -> Plan {
                 return Vec::new();
             }
             let mut on = consonants_at(&notes[k].syl.onset, o.body, 0.8, onset_hz(k));
+            // a sung Spanish trill keeps room for three strikes (0.8 x 110 ms left two, which
+            // merged into one closure: "cagro" for carro, native listening 2026-12-08)
+            if o.lang == super::syllables::Lang::Es {
+                for c in on.iter_mut().filter(|c| c.ipa == "r") {
+                    c.dur = Some(js_max(c.dur.unwrap_or(0.0), ES_SUNG_TRILL));
+                }
+            }
             // a rising nucleus's medial glide ends the onset, so it is done by the beat
             if let Some(a) = onglide(&notes[k].syl.nucleus.ipa) {
                 on.push(nucleus_part(a, medial_glide(&notes[k].syl), onset_hz(k), &notes[k].syl.nucleus));
